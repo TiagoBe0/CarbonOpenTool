@@ -1,0 +1,293 @@
+# CONFIGURACIÓN HERRAMIENTA ANÁLISIS CARBONO AMORFO
+# archivo: config.yaml
+
+# ============================================================================
+# ANÁLISIS ESTRUCTURAL
+# ============================================================================
+structural_analysis:
+  
+  # Radial Distribution Function (RDF)
+  rdf:
+    r_max: 6.0              # Distancia máxima (Angstrom)
+    n_bins: 150             # Número de bins
+    c_c_bond_cutoff: 2.064  # Cutoff C-C: primer mínimo del g(r) (Angstrom)
+    calculate_for_types:    # Calcular RDF por tipo de átomo
+      - all
+      - sp3_only
+      - sp2_only
+  
+  # Angular Distribution Function (ADF)
+  adf:
+    theta_max: 180          # Ángulo máximo (grados)
+    n_bins: 90              # Número de bins
+    bond_cutoff: 2.064      # Cutoff para ángulos: primer mínimo del g(r) (Angstrom)
+  
+  # Coordinación atómica
+  coordination:
+    cutoff: 2.064           # Distancia cutoff: primer mínimo del g(r) (Angstrom)
+    # Definiciones
+    sp3_coordination: 4      # Átomo sp³ con 4 vecinos
+    sp2_coordination: 3      # Átomo sp² con 3 vecinos
+    defect_threshold: 2.5   # Umbral para defectos (coord < threshold)
+
+# ============================================================================
+# ANÁLISIS DINÁMICO
+# ============================================================================
+dynamics_analysis:
+  
+  # Energía
+  energy:
+    normalize_per_atom: true        # Dividir por número de átomos
+    smoothing_window: 10            # Ventana móvil (frames)
+    calculate_dE: true              # Calcular cambio energético
+  
+  # Temperatura y estrés
+  temperature:
+    moving_average_window: 20
+    estimate_method: "kinetic"      # "kinetic" o "thermostat"
+  
+  # Cascada balística
+  ballistic_phase:
+    identify_automatically: true
+    ke_threshold_percent: 10.0      # % de KE inicial para fin de cascada
+    manual_duration_ps: 5.0         # Alternativa: duración manual
+
+
+# ============================================================================
+# DEFECTOLOGÍA
+# ============================================================================
+defect_analysis:
+  
+  # Identificación de defectos
+  defect_detection:
+    method: "coordination"          # "coordination", "displacement", "hybrid"
+    
+    # Por coordinación
+    vacancy_coord_threshold: 2.5
+    interstitial_displacement_min: 0.5  # Angstrom
+    
+    # Por desplazamiento
+    displacement_method: "rms"      # "rms" o "max_distance"
+    displacement_threshold: 0.3     # Angstrom (para identificar móviles)
+  
+  # Cuantificación de daño
+  damage:
+    calculate_radius: true
+    damage_sphere_radius: 10.0      # Angstrom (envolvente de daño)
+    calculate_displaced_atoms: true # Átomos movidos >threshold
+    displaced_atoms_threshold: 0.1  # Angstrom
+
+# ============================================================================
+# VISUALIZACIÓN
+# ============================================================================
+visualization:
+  
+  # Estilo general
+  style: "publication"              # "publication" o "presentation"
+  color_scheme: "nature"            # "nature", "science", "custom"
+  
+  # Figuras
+  figures:
+    
+    # Tamaño estándar (pulgadas)
+    size_single: [4.0, 3.0]         # 1 panel
+    size_double: [8.0, 3.5]         # 2 paneles lado a lado
+    size_wide: [7.0, 2.5]           # 1 panel ancho
+    size_quad: [7.0, 6.0]           # 2x2 grid
+    
+    # Márgenes y espacios
+    left_margin: 0.12
+    right_margin: 0.05
+    top_margin: 0.08
+    bottom_margin: 0.12
+  
+  # Tipografía
+  fonts:
+    family: "serif"                 # "serif" o "sans-serif"
+    serif_options:
+      - "Times New Roman"
+      - "DejaVu Serif"
+    size_title: 14
+    size_axis_label: 12
+    size_tick: 11
+    size_legend: 10
+    size_annotation: 9
+  
+  # Colores
+  colors:
+    primary: "#000000"              # Negro (datos)
+    secondary: "#3498DB"            # Azul (comparación)
+    highlight: "#E74C3C"            # Rojo (énfasis)
+    background: "#F8F9FA"           # Gris claro
+    grid: "#CCCCCC"
+    error: "#AAAAAA"
+  
+  # Líneas y marcadores
+  lines:
+    width_main: 1.5                 # pt (líneas principales)
+    width_secondary: 1.0            # pt
+    width_grid: 0.5                 # pt
+    style_grid: ":"                 # ":" (dotted), "-" (solid)
+    marker_size: 6                  # pt
+  
+  # Grid
+  grid:
+    enabled: true
+    axis: "y"                       # "x", "y", "both"
+    alpha: 0.3
+    linestyle: ":"
+
+# ============================================================================
+# EXPORTACIÓN
+# ============================================================================
+export:
+  
+  # Formatos y resolución
+  formats: ["pdf", "png"]
+  dpi_screen: 100                   # Pantalla
+  dpi_print: 300                    # Impresión
+  
+  # PDF
+  pdf:
+    vector: true                    # Exportar como vector (no raster)
+    backend: "pdf"                  # "pdf" o "ps"
+    compression: true
+  
+  # PNG
+  png:
+    alpha_channel: false
+    facecolor: "white"
+  
+  # Directorios
+  output_dir: "./output/figures"
+  data_dir: "./output/data"
+  report_dir: "./output/reports"
+
+# ============================================================================
+# PROCESAMIENTO DE ARCHIVOS
+# ============================================================================
+file_processing:
+  
+  # LAMMPS dumps
+  lammps_dumps:
+    time_step_fs: 1.0               # Paso de tiempo en femtosegundos
+    unit_system: "metal"            # "metal", "real", etc.
+    
+    # Validación
+    validate_format: true
+    strict_column_check: true
+    handle_missing_columns: "warn"  # "warn", "error", "fill_zeros"
+  
+  # Convenciones de nombres
+  naming:
+    ballistic_phase: "dump.ballistic"
+    relaxation_phase: "dump.relax"
+    final_state: "dump.final"
+  
+  # Lectura de archivos
+  reading:
+    chunk_size: 10000               # Líneas por chunk (para archivos grandes)
+    memory_efficient: true          # Usar HDF5 para almacenamiento
+    cache_processed: true           # Cachear datos procesados
+
+# ============================================================================
+# ANÁLISIS ESTADÍSTICO
+# ============================================================================
+statistics:
+  
+  # Error y variabilidad
+  error_method: "poisson"           # "poisson", "std", "none"
+  confidence_level: 0.68            # 1σ o 95% (0.95)
+  
+  # Suavizado
+  smoothing:
+    method: "moving_average"        # "moving_average", "savgol", "none"
+    window_size: 10
+    polynomial_order: 3             # Para Savitzky-Golay
+  
+  # Correlaciones
+  calculate_correlations: true
+  correlation_max_lag_ps: 1.0
+
+# ============================================================================
+# CASOS MULTI-ENERGÍA
+# ============================================================================
+multi_energy:
+  
+  energies_keV: [20, 40, 60]
+  
+  # Normalización
+  normalize_by_energy: false
+  normalize_by_atoms: true
+  
+  # Comparación
+  plot_overlay: true                # RDF superpuestos
+  plot_separate: true               # Paneles separados
+  generate_ratio_plots: true        # Razones entre energías
+
+# ============================================================================
+# INFORMACIÓN DE PROYECTO
+# ============================================================================
+project_info:
+  
+  # Metadata
+  title: "Amorphous Carbon PKA Analysis"
+  author: "CONICET PhD Student"
+  affiliation: "Argentina"
+  date_created: "2026-05-09"
+  
+  # Manuscrito
+  manuscript:
+    journal: "Physical Review B"   # Para estilo de figuras
+    prepare_supplementary: true
+    include_raw_data: true
+  
+  # Logging
+  verbose: true
+  log_file: "./output/analysis.log"
+  save_parameters_with_figures: true
+
+# ============================================================================
+# PARÁMETROS AVANZADOS (Usuarios Expertos)
+# ============================================================================
+advanced:
+  
+  # Rendering de matplotlib
+  matplotlib:
+    backend: "Agg"                  # "Agg", "pdf", "svg"
+    use_latex: false                # Requires LaTeX installation
+    text_usetex: false
+  
+  # Paralelización
+  parallelization:
+    enabled: false
+    n_processes: 4                  # CPU cores
+    method: "multiprocessing"       # "multiprocessing" o "threading"
+  
+  # Caché
+  caching:
+    enabled: true
+    cache_dir: "./.cache"
+    ttl_days: 7                     # Tiempo de vida del caché
+  
+  # Debugging
+  debug_mode: false
+  save_intermediate_data: false
+  verbose_logging: false
+
+# ============================================================================
+# VALIDACIÓN - No editar sin conocimiento
+# ============================================================================
+_metadata:
+  config_version: "1.0"
+  last_validated: "2026-05-09"
+  required_modules:
+    - numpy
+    - scipy
+    - pandas
+    - matplotlib
+    - MDAnalysis
+  optional_modules:
+    - plotly
+    - scikit-learn
+    - ase

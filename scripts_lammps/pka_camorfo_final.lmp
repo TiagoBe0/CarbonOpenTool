@@ -1,0 +1,216 @@
+# =============================================================================
+#  PKA cascade in amorphous carbon — VERSIÓN FINAL CORREGIDA
+# =============================================================================
+#  Cambios respecto a versiones anteriores:
+#
+#   1. **vpka corregida**: la fórmula correcta en LAMMPS metal units es
+#         v[Å/ps] = sqrt(2*E_kin/m) × C   con C = sqrt(eV/u en (Å/ps)²) ≈ 98.22
+#         v[Å/ps] = 138.85 × sqrt(E_eV / m_u)   para m en uma
+#      Las versiones previas usaban:
+#         vpka = 98.18  * sqrt(E_eV/12.011)   → faltaba sqrt(2)  (E_kin real = 0.5 × E_nominal)
+#         vpka = 138.85 * sqrt(E_eV/64)       → masa de Cu en vez de C (E_kin real = 0.19 × E_nominal)
+#      Con la fórmula de abajo, c_ke_atom del PKA = E_keV × 1000 eV (exacto).
+#
+#   2. **PKA determinista**: átomo más cercano al centro de la caja (no random),
+#      para que las tres muestras (sp3_20/40/60) se comparen con misma geometría.
+#
+#   3. **Loop sobre N direcciones** por muestra: estadística sobre orientación.
+#
+#   4. **Timestep adaptativo** durante la fase balística con cotas físicas.
+#
+#   5. **Verificación E_kin del PKA en el thermo** post-asignación para sanity check.
+#
+#  Uso:
+#      lmp -in pka_camorfo_final.lmp \
+#          -var sample    sp3_20 \
+#          -var E_keV     5.0 \
+#          -var n_dirs    5 \
+#          -var seed_base 1001
+#
+#  Tamaño de caja recomendado por E_PKA (para que la cascada se contenga):
+#      E_PKA [keV] | L_min [Å]   | N_átomos aprox.
+#      ----------- | ----------- | -----------------
+#      1           |   80        | ~ 60k
+#      2           |  120        | ~ 200k
+#      5           |  200        | ~ 920k
+#      10          |  300        | ~ 3.1M
+#      20          |  500        | ~ 14M
+#      30          |  650        | ~ 31M
+#  Verificar después: |Δr_PKA| < 0.45 × L_min (script `scripts/pka_range.py`).
+# =============================================================================
+
+# ---------- Parámetros (sobrescribibles con -var) ---------------------------
+variable        sample      index    sp3_20
+variable        E_keV       index    5.0
+variable        n_dirs      index    5
+variable        seed_base   index    1001
+
+variable        pka_radius  equal    10.0
+variable        border      equal    10.0       # capa Langevin
+variable        T_target    equal    300.0
+variable        m_C         equal    12.011
+
+# Constante física: sqrt(2 * eV/u en (Å/ps)²) = sqrt(2 * 9648.5) ≈ 138.85
+variable        v_const     equal    138.85
+
+# ---------- Loop sobre direcciones ------------------------------------------
+variable        idx loop ${n_dirs}
+label           direction_loop
+
+print           "==============================================="
+print           "  Cascade ${idx} of ${n_dirs}, sample=${sample}, E=${E_keV} keV"
+print           "==============================================="
+
+variable        run_label  string  ${sample}_E${E_keV}keV_dir${idx}
+variable        seed_dir   equal   ${seed_base}+${idx}*7
+
+# ---------- Setup ------------------------------------------------------------
+units           metal
+dimension       3
+boundary        p p p
+atom_style      charge
+newton          on
+
+neighbor        0.3 bin
+neigh_modify    every 1 delay 0 check yes
+
+read_data       data_carbon_${sample}.data extra/atom/types 1
+
+mass            1 ${m_C}
+mass            2 ${m_C}
+
+pair_style      cedip zbl
+pair_coeff      * * C C
+
+# ---------- Selección determinista del PKA ----------------------------------
+# Átomo más cercano al centro de la caja. Repetible y compara igual geometría
+# de impacto entre las 3 muestras (aísla efecto del sp3 inicial).
+region          r_pka sphere 0.0 0.0 0.0 ${pka_radius} units box
+group           g_pka_zone region r_pka
+
+run             0
+
+variable        r2_atom atom (x*x + y*y + z*z)
+compute         min_r2 g_pka_zone reduce min v_r2_atom
+variable        r2_min equal c_min_r2
+
+run             0
+
+# Tolerancia 1e-6 Å² para igualdad de r²
+variable        is_pka atom "(v_r2_atom <= v_r2_min + 1.0e-6) && (v_r2_atom <= ${pka_radius}*${pka_radius})"
+group           g_pka variable is_pka
+
+variable        n_pka equal count(g_pka)
+print           "PKA seleccionado: ${n_pka} átomo(s)"
+if              "${n_pka} != 1" then "print 'ERROR: PKA selection failed, n_pka=${n_pka}' quit 1"
+
+set             group g_pka type 2
+
+# ---------- Regiones activa y borde (Langevin sink) -------------------------
+region          r_active block $(xlo+v_border) $(xhi-v_border) &
+                               $(ylo+v_border) $(yhi-v_border) &
+                               $(zlo+v_border) $(zhi-v_border) units box
+
+region          r_border block $(xlo+v_border) $(xhi-v_border) &
+                               $(ylo+v_border) $(yhi-v_border) &
+                               $(zlo+v_border) $(zhi-v_border) units box side out
+
+group           g_active region r_active
+group           g_border region r_border
+
+# ---------- Computes --------------------------------------------------------
+compute         pe_atom all pe/atom
+compute         ke_atom all ke/atom
+compute         coord   all coord/atom cutoff 1.85
+compute         stress  all stress/atom NULL virial
+compute         ke_pka  g_pka ke
+compute         Tactive g_active temp
+
+# ---------- Velocidad inicial del PKA  --------------------------------------
+# FÓRMULA CORREGIDA — ver cabecera. Para E=10 keV, m=12.011 → vpka ≈ 4011 Å/ps
+# y c_ke_atom resultante = 10000 eV (verificar en el thermo del paso 0).
+variable        E_eV   equal v_E_keV*1000.0
+variable        vpka   equal v_v_const*sqrt(v_E_eV/v_m_C)
+
+# Dirección isotrópica uniforme en la esfera
+variable        u1     equal random(0,1,${seed_dir})
+variable        u2     equal random(0,1,$(v_seed_dir+10000))
+variable        costheta  equal 2.0*v_u1-1.0
+variable        sintheta  equal sqrt(1.0-v_costheta*v_costheta)
+variable        phi       equal 2.0*PI*v_u2
+
+variable        vx_pka equal v_vpka*v_sintheta*cos(v_phi)
+variable        vy_pka equal v_vpka*v_sintheta*sin(v_phi)
+variable        vz_pka equal v_vpka*v_costheta
+
+print           "=============================================="
+print           "  E nominal:    ${E_keV} keV  (=  $(v_E_eV) eV)"
+print           "  |vpka|:       $(v_vpka) Å/ps"
+print           "  dirección:    (cosθ=$(v_costheta), φ=$(v_phi) rad)"
+print           "  componentes:  ($(v_vx_pka), $(v_vy_pka), $(v_vz_pka)) Å/ps"
+print           "  E_kin esperada del PKA: $(0.5*v_m_C*v_vpka*v_vpka*1.0364e-4) eV"
+print           "=============================================="
+
+velocity        g_pka set ${vx_pka} ${vy_pka} ${vz_pka} units box
+
+# ---------- Fixes -----------------------------------------------------------
+fix             f_nve  all nve
+fix             f_lang g_border langevin ${T_target} ${T_target} 0.05 ${seed_dir}
+fix             f_center all recenter INIT INIT INIT units box
+
+# Timestep adaptativo: garantiza que el PKA no avance más de ~0.05 Å por paso
+# durante la fase balística. dt entre 1e-5 ps (0.01 fs) y 1e-3 ps (1 fs).
+timestep        0.001
+fix             f_dt all dt/reset 10 1.0e-5 0.001 0.05 units box
+
+thermo          200
+thermo_style    custom step temp c_Tactive c_ke_pka pe ke etotal dt time
+thermo_modify   norm yes format float %15.8g
+
+# Verificación inicial: c_ke_pka debería = E_eV ± numerical noise
+run             0
+
+# ---------- Fase balística (timestep variable) ------------------------------
+dump            d_ball all custom 500 dump.ball_${run_label}.* &
+                id type x y z vx vy vz c_pe_atom c_ke_atom c_coord
+dump_modify     d_ball sort id
+
+run             20000     # ~5-20 ps según dt adaptado
+
+unfix           f_dt
+undump          d_ball
+
+# ---------- Fase de relajación (timestep fijo, dt = 1 fs) ------------------
+# Importante: SIEMPRE incluir relajación post-cascada antes de medir Δsp³.
+timestep        0.001
+fix             f_dt2 all nve   # ya está f_nve, pero por claridad
+
+dump            d_relax all custom 5000 dump.relax_${run_label}.* &
+                id type x y z vx vy vz c_pe_atom c_ke_atom c_coord
+dump_modify     d_relax sort id
+
+run             60000     # 60 ps de relajación post-cascada
+
+undump          d_relax
+
+# ---------- Snapshot final con stress per-atom ------------------------------
+dump            d_final all custom 1 dump.final_${run_label} &
+                id type x y z vx vy vz &
+                c_pe_atom c_ke_atom c_coord &
+                c_stress[1] c_stress[2] c_stress[3] &
+                c_stress[4] c_stress[5] c_stress[6]
+dump_modify     d_final sort id
+
+run             0
+undump          d_final
+
+write_data      final_${run_label}.data
+write_restart   final_${run_label}.restart
+
+# ---------- Reset para próxima dirección ------------------------------------
+clear
+
+next            idx
+jump            SELF direction_loop
+
+print           "All ${n_dirs} cascades completed for sample=${sample} at E=${E_keV} keV"

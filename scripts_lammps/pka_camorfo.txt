@@ -1,0 +1,129 @@
+variable        E_keV     equal 20.0
+variable        seed      equal 12345
+
+variable        pka_radius equal 10.0
+variable        border     equal 5.0
+
+units           metal
+dimension       3
+boundary        p p p
+atom_style      charge
+
+newton          on
+
+neighbor        0.3 bin
+neigh_modify    every 1 delay 0 check yes
+
+read_data       ${data_file} extra/atom/types 1
+
+mass            1 12.011
+mass            2 12.011
+
+pair_style      cedip zbl
+pair_coeff      * * C C
+
+region          r_pka sphere 0.0 0.0 0.0 ${pka_radius} units box
+group           g_pka_zone region r_pka
+
+run             0
+
+variable        frac equal 1.0/count(g_pka_zone)
+
+group           g_pka type 2
+
+label           pick_loop
+variable        i loop 500
+
+set             type 2 type 1
+set             region r_pka type/fraction 2 ${frac} ${i}
+
+group           g_pka delete
+group           g_pka type 2
+
+if              "$(count(g_pka)) == 1" then "jump SELF pick_done"
+
+next            i
+jump            SELF pick_loop
+
+label           pick_done
+variable        i delete
+
+region          r_active block $(xlo+v_border) $(xhi-v_border) &
+                               $(ylo+v_border) $(yhi-v_border) &
+                               $(zlo+v_border) $(zhi-v_border) units box
+
+region          r_border block $(xlo+v_border) $(xhi-v_border) &
+                               $(ylo+v_border) $(yhi-v_border) &
+                               $(zlo+v_border) $(zhi-v_border) units box side out
+
+group           g_active region r_active
+group           g_border region r_border
+
+compute         pe_atom all pe/atom
+compute         ke_atom all ke/atom
+compute         coord   all coord/atom cutoff 1.85
+compute         stress  all stress/atom NULL virial
+compute         ke_pka  g_pka ke
+compute         Tactive g_active temp
+
+variable        E_eV   equal v_E_keV*1000.0
+variable        vpka   equal 98.18*sqrt(v_E_eV/12.011)
+variable        seed2  equal ${seed}+1
+
+variable        costheta equal 2.0*random(0,1,${seed})-1.0
+variable        sintheta equal sqrt(1.0-v_costheta*v_costheta)
+variable        phi      equal 2.0*PI*random(0,1,${seed2})
+
+velocity        g_pka set &
+                $(v_vpka*v_sintheta*cos(v_phi)) &
+                $(v_vpka*v_sintheta*sin(v_phi)) &
+                $(v_vpka*v_costheta) units box
+
+print "============================================"
+print " PKA energy: ${E_keV} keV = $(v_E_eV) eV"
+print " PKA speed:  $(v_vpka) A/ps"
+print " Direction:  ($(v_sintheta*cos(v_phi)), $(v_sintheta*sin(v_phi)), $(v_costheta))"
+print "============================================"
+
+fix             f_nve all nve
+fix             f_lang g_border langevin 300.0 300.0 0.05 ${seed}
+fix             f_center all recenter INIT INIT INIT units box
+
+timestep        0.001
+fix             f_dt all dt/reset 10 1.0e-5 0.001 0.05 units box
+
+thermo          200
+thermo_style    custom step temp c_Tactive c_ke_pka pe ke etotal dt time
+thermo_modify   norm yes format float %15.8g
+
+dump            d_ball all custom 2000 dump.ballistic_ac.${run_label}.* &
+                id type x y z vx vy vz c_pe_atom c_ke_atom c_coord
+
+run             20000
+
+unfix           f_dt
+undump          d_ball
+
+timestep        0.001
+
+dump            d_relax all custom 2000 dump.relax_ac.${run_label}.* &
+                id type x y z vx vy vz c_pe_atom c_ke_atom c_coord
+
+run             40000
+
+write_data      final.${run_label}.data
+write_restart   final.${run_label}.restart
+
+undump          d_relax
+
+dump            d_final all custom 1 dump.final_ac.${run_label} &
+                id type x y z vx vy vz &
+                c_pe_atom c_ke_atom c_coord &
+                c_stress[1] c_stress[2] c_stress[3] &
+                c_stress[4] c_stress[5] c_stress[6]
+
+dump_modify     d_final sort id
+
+run             0
+
+undump          d_final

@@ -1,0 +1,28 @@
+# --- Datos pesados de simulación (decenas de GB, no van al repo) ---
+muestras_ca/
+*.dump
+dump.*
+
+# --- Salidas y resultados generados ---
+output/
+logs/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# --- Entornos virtuales ---
+.venv/
+venv/
+env/
+
+# --- Estado local de herramientas / editor ---
+.claude/
+.vscode/
+.DS_Store

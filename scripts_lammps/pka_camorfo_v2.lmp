@@ -1,0 +1,184 @@
+# =============================================================================
+#  PKA cascade in amorphous carbon — multi-direction production input
+# =============================================================================
+#  Uso: invocar con variables de comando, p.ej.:
+#    lmp -in pka_camorfo_v2.lmp \
+#        -var sample sp3_20 \
+#        -var E_keV 2.0 \
+#        -var n_dirs 20 \
+#        -var seed_base 1001
+#
+#  Cambios vs. versión original:
+#   1. Loop sobre n_dirs direcciones PKA dentro de un solo job SLURM.
+#   2. Bug fix: phi se evaluaba una sola vez. Ahora se recalcula por iteración.
+#   3. Parametrización de muestra y energía vía -var.
+#   4. Reset de estado con `clear` al final de cada iteración.
+#   5. Selección determinista de PKA (átomo más cercano al centro), no aleatoria,
+#      para que las 3 muestras se comparen con misma geometría de impacto.
+# =============================================================================
+
+# ---------- Parámetros con valores por defecto si no se pasan por -var --------
+variable        sample      index    sp3_20
+variable        E_keV       index    2.0
+variable        n_dirs      index    20
+variable        seed_base   index    1001
+
+variable        pka_radius  equal    10.0
+variable        border      equal    8.0     # capa Langevin un poco más gruesa
+variable        T_target    equal    300.0
+
+# ---------- Loop sobre direcciones ------------------------------------------
+variable        idx loop ${n_dirs}
+label           direction_loop
+
+print           "==============================================="
+print           "  Cascade ${idx} of ${n_dirs}, sample ${sample}, E=${E_keV} keV"
+print           "==============================================="
+
+# Etiqueta única para outputs de esta dirección
+variable        run_label string ${sample}_E${E_keV}_dir${idx}
+variable        seed_dir   equal  ${seed_base}+${idx}*7
+
+# ---------- Setup básico -----------------------------------------------------
+units           metal
+dimension       3
+boundary        p p p
+atom_style      charge
+
+newton          on
+
+neighbor        0.3 bin
+neigh_modify    every 1 delay 0 check yes
+
+read_data       data_carbon_${sample}.data extra/atom/types 1
+
+mass            1 12.011
+mass            2 12.011
+
+pair_style      cedip zbl
+pair_coeff      * * C C
+
+# ---------- Selección de PKA (átomo más cercano al centro) -------------------
+# Más reproducible que random + type/fraction. Misma posición de impacto
+# en las 3 muestras, lo que aísla el efecto de sp3 inicial.
+region          r_pka sphere 0.0 0.0 0.0 ${pka_radius} units box
+group           g_pka_zone region r_pka
+
+run             0
+
+# Calcular distancia al origen para cada átomo de la zona
+compute         dist_origin g_pka_zone property/atom xu yu zu
+variable        r2_atom atom (x*x + y*y + z*z)
+
+# Encontrar el ID del átomo con menor r2 dentro de la zona PKA
+compute         min_r2 g_pka_zone reduce min v_r2_atom
+variable        r2_min equal c_min_r2
+
+run             0
+
+# Marcar como tipo 2 al átomo cuyo r2 == r2_min (con tolerancia numérica)
+variable        is_pka atom "(v_r2_atom <= v_r2_min + 1e-6) && (x*x+y*y+z*z <= ${pka_radius}*${pka_radius})"
+group           g_pka variable is_pka
+
+# Verificación: debe haber exactamente 1 átomo PKA
+variable        n_pka equal count(g_pka)
+print           "PKA count: ${n_pka}"
+if              "${n_pka} != 1" then "print 'ERROR: PKA selection failed' quit 1"
+
+set             group g_pka type 2
+
+# ---------- Regiones activa y borde (Langevin sink) -------------------------
+region          r_active block $(xlo+v_border) $(xhi-v_border) &
+                               $(ylo+v_border) $(yhi-v_border) &
+                               $(zlo+v_border) $(zhi-v_border) units box
+
+region          r_border block $(xlo+v_border) $(xhi-v_border) &
+                               $(ylo+v_border) $(yhi-v_border) &
+                               $(zlo+v_border) $(zhi-v_border) units box side out
+
+group           g_active region r_active
+group           g_border region r_border
+
+# ---------- Computes ---------------------------------------------------------
+compute         pe_atom all pe/atom
+compute         ke_atom all ke/atom
+compute         coord   all coord/atom cutoff 1.85
+compute         stress  all stress/atom NULL virial
+compute         ke_pka  g_pka ke
+compute         Tactive g_active temp
+
+# ---------- Velocidad inicial del PKA con dirección aleatoria ---------------
+# BUG FIX: las variables que dependen de random() deben evaluarse fresh
+# en cada iteración del loop. Usamos seed_dir distinto por iteración.
+variable        E_eV     equal v_E_keV*1000.0
+variable        v_pka    equal 98.18*sqrt(v_E_eV/12.011)
+
+# Direccion uniforme en esfera. Dos randoms con seeds distintas por iter.
+variable        costheta equal 2.0*random(0,1,${seed_dir})-1.0
+variable        sintheta equal sqrt(1.0-v_costheta*v_costheta)
+variable        phi      equal 2.0*PI*random(0,1,$(v_seed_dir+10000))
+
+variable        vx_pka   equal v_v_pka*v_sintheta*cos(v_phi)
+variable        vy_pka   equal v_v_pka*v_sintheta*sin(v_phi)
+variable        vz_pka   equal v_v_pka*v_costheta
+
+print           "PKA direction (cosθ, φ): ${costheta}, ${phi}"
+print           "PKA velocity: ${vx_pka} ${vy_pka} ${vz_pka} (Å/ps)"
+
+velocity        g_pka set ${vx_pka} ${vy_pka} ${vz_pka} units box
+
+# ---------- Fixes ------------------------------------------------------------
+fix             f_nve  all nve
+fix             f_lang g_border langevin ${T_target} ${T_target} 0.05 ${seed_dir}
+fix             f_center all recenter INIT INIT INIT units box
+
+# Timestep adaptativo: crítico para fase balística
+timestep        0.001
+fix             f_dt all dt/reset 10 1.0e-5 0.001 0.05 units box
+
+thermo          500
+thermo_style    custom step temp c_Tactive c_ke_pka pe ke etotal dt time
+thermo_modify   norm yes format float %15.8g
+
+# ---------- Dump 1: Fase balística (alta frecuencia) ------------------------
+dump            d_ball all custom 2000 dump.ball_${run_label}.* &
+                id type x y z vx vy vz c_pe_atom c_ke_atom c_coord
+dump_modify     d_ball sort id
+
+run             20000
+
+unfix           f_dt
+undump          d_ball
+
+# ---------- Dump 2: Fase de relajación (baja frecuencia) --------------------
+timestep        0.001
+
+dump            d_relax all custom 10000 dump.relax_${run_label}.* &
+                id type x y z vx vy vz c_pe_atom c_ke_atom c_coord
+dump_modify     d_relax sort id
+
+run             40000
+
+undump          d_relax
+
+# ---------- Snapshot final con tensión (para análisis post-mortem) ----------
+dump            d_final all custom 1 dump.final_${run_label} &
+                id type x y z vx vy vz &
+                c_pe_atom c_ke_atom c_coord &
+                c_stress[1] c_stress[2] c_stress[3] &
+                c_stress[4] c_stress[5] c_stress[6]
+dump_modify     d_final sort id
+
+run             0
+
+undump          d_final
+
+write_data      final.${run_label}.data
+
+# ---------- Reset completo para próxima dirección ----------------------------
+clear
+
+next            idx
+jump            SELF direction_loop
+
+print           "All ${n_dirs} cascades completed for sample ${sample} at E=${E_keV} keV"
