@@ -4,6 +4,54 @@ A Python toolkit for post-processing and analysis of molecular dynamics (MD) sim
 
 ---
 
+## Calcular g(r) para una muestra de carbono amorfo
+
+La función de distribución radial g(r) describe cómo varía la densidad atómica en función de la distancia a un átomo de referencia. Para un material amorfo, el primer pico de g(r) indica la distancia de enlace más probable (~1.5 Å en a-C).
+
+### Desde la CLI
+
+```bash
+# Un único frame final
+ca rdf --input dump.final_ac.0 --output results/
+
+# Promediado sobre una trayectoria de relajación
+ca rdf --input "dump.relax_ac.*" --output results/ --average
+```
+
+### Desde Python
+
+```python
+from ac_analyzer.core.reader import read_lammps_dump
+from ac_analyzer.analysis.rdf import rdf_from_frame, running_coordination
+import matplotlib.pyplot as plt
+
+# Leer el dump de LAMMPS
+frame = read_lammps_dump("dump.final_ac.0")
+
+# Calcular g(r)  (r_max en Å, 150 bins entre 0.5 y 6.0 Å)
+r, g_r, g_r_err = rdf_from_frame(frame, r_max=6.0, n_bins=150, r_min=0.5)
+
+# Número de coordinación corriente n(r)
+density = len(frame.positions) / frame.box_lengths.prod()
+n_r = running_coordination(r, g_r, density)
+# n_r evaluado al primer mínimo (~1.85 Å) da el número de coordinación medio
+
+# Graficar
+fig, ax = plt.subplots()
+ax.plot(r, g_r)
+ax.fill_between(r, g_r - g_r_err, g_r + g_r_err, alpha=0.3)
+ax.set_xlabel("r (Å)")
+ax.set_ylabel("g(r)")
+ax.set_title("Función de distribución radial — a-C")
+plt.savefig("results/rdf.pdf", dpi=300)
+```
+
+El algoritmo usa `cKDTree` con condiciones periódicas de contorno (PBC) y normalización estándar:
+
+$$g(r) = \frac{\text{hist}(r)}{N \cdot \rho \cdot 4\pi r^2 \Delta r}$$
+
+---
+
 ## Features
 
 - **Structural analysis** — Radial Distribution Function (RDF), Angular Distribution Function (ADF), coordination number distributions, bond/angle statistics
