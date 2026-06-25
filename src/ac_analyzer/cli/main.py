@@ -65,6 +65,21 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Cutoff de enlace C-C en Å si el dump no trae coordinación (default 2.064)")
     sp.set_defaults(func=commands.cmd_coord)
 
+    # sp2 — clusters de átomos sp² (orden de medio alcance / grafitización)
+    sp = sub.add_parser("sp2", help="Clusters de átomos sp² (tamaño, densidad, percolación, gap)")
+    _add_common(sp)
+    sp.add_argument("--frame", choices=["first", "last", "all"], default="last",
+                    help="first/last = un dump; all = toda la trayectoria (default: last)")
+    sp.add_argument("--stride", type=int, default=1,
+                    help="Con --frame all, procesa 1 de cada N dumps (default 1)")
+    sp.add_argument("--cutoff", type=float, default=2.064,
+                    help="Cutoff de coordinación C-C en Å si el dump no la trae (default 2.064)")
+    sp.add_argument("--bond-cutoff", type=float, default=1.85,
+                    help="Cutoff de enlace para conectar átomos sp² en clusters (Å, default 1.85)")
+    sp.add_argument("--min-size", type=int, default=2,
+                    help="Tamaño mínimo (átomos) para contar un cluster como agregado (default 2)")
+    sp.set_defaults(func=commands.cmd_sp2)
+
     # frenkel
     sp = sub.add_parser("frenkel", help="Pares de Frenkel y átomos desplazados vs. estado inicial")
     _add_common(sp)
@@ -84,7 +99,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--stride", type=int, default=1,
                     help="coord/frenkel: procesa 1 de cada N dumps (default 1)")
     sp.add_argument("--cutoff", type=float, default=2.064,
-                    help="coord: cutoff de enlace C-C en Å (default 2.064)")
+                    help="coord/sp2: cutoff de coordinación C-C en Å (default 2.064)")
+    sp.add_argument("--bond-cutoff", type=float, default=1.85,
+                    help="sp2: cutoff de enlace para conectar clusters sp² (Å, default 1.85)")
+    sp.add_argument("--min-size", type=int, default=2,
+                    help="sp2: tamaño mínimo de cluster para contar como agregado (default 2)")
     sp.add_argument("--threshold", type=float, default=1.0,
                     help="frenkel: umbral de desplazamiento en Å (default 1.0)")
     sp.set_defaults(func=commands.cmd_all)

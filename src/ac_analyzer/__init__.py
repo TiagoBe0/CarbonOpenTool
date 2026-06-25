@@ -7,6 +7,9 @@ from .analysis.coordination import (
 )
 from .analysis.adf import calculate_adf, adf_from_frame
 from .analysis.structure_factor import calculate_structure_factor, structure_factor_from_frame
+from .analysis.sp2_clusters import (
+    find_sp2_clusters, sp2_cluster_metrics, sp2_mask, estimate_gap_eV,
+)
 
 __all__ = [
     "AtomicSystem", "Trajectory",
@@ -16,4 +19,5 @@ __all__ = [
     "hybridization_stats", "elastic_modulus_relative",
     "calculate_adf", "adf_from_frame",
     "calculate_structure_factor", "structure_factor_from_frame",
+    "find_sp2_clusters", "sp2_cluster_metrics", "sp2_mask", "estimate_gap_eV",
 ]

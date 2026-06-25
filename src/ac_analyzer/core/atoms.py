@@ -74,6 +74,15 @@ class AtomicSystem:
         from ..analysis.coordination import hybridization_stats
         return hybridization_stats(self.coordination)
 
+    def get_sp2_cluster_stats(self, **kwargs) -> dict:
+        """Métricas de clusters sp² (tamaño, densidad, percolación, gap).
+
+        Acepta los mismos kwargs que
+        :func:`ac_analyzer.analysis.sp2_clusters.find_sp2_clusters`.
+        """
+        from ..analysis.sp2_clusters import find_sp2_clusters
+        return find_sp2_clusters(self, **kwargs)
+
 
 class Trajectory:
     """Ordered collection of AtomicSystem frames."""
@@ -111,4 +120,15 @@ class Trajectory:
     def get_coordination_evolution(self) -> dict:
         keys = ("sp3_percent", "sp2_percent", "defect_percent")
         rows = [f.get_coordination_stats() for f in self.frames]
+        return {k: np.array([r[k] for r in rows]) for k in keys}
+
+    def get_sp2_cluster_evolution(self, **kwargs) -> dict:
+        """Evolución temporal de las métricas de clusters sp² a lo largo de la
+        trayectoria (largest_size, n_clusters, clustered_fraction, gap...).
+
+        Útil para seguir la grafitización inducida por una cascada de daño.
+        """
+        keys = ("n_clusters", "largest_size", "largest_fraction",
+                "clustered_fraction", "cluster_number_density", "gap_estimate_eV")
+        rows = [f.get_sp2_cluster_stats(**kwargs) for f in self.frames]
         return {k: np.array([r[k] for r in rows]) for k in keys}

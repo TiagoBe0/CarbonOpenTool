@@ -245,6 +245,81 @@ def cmd_frenkel(args) -> None:
 
 
 # ---------------------------------------------------------------------------
+# sp2 — clusters de átomos sp² (orden de medio alcance, grafitización)
+# ---------------------------------------------------------------------------
+
+def cmd_sp2(args) -> None:
+    """Detecta clusters sp² conectados a lo largo de la trayectoria.
+
+    Métricas clave para daño por radiación (Robertson, PRB 35, 2946 (1987)):
+    tamaño del cluster mayor, densidad de clusters, fracción agrupada y un
+    estimador del gap E_g ∝ 1/√M. El crecimiento del cluster mayor o de la
+    fracción agrupada señala grafitización inducida por la cascada.
+    """
+    from ..core.reader import parse_lammps_dump
+    from ..analysis.coordination import add_coordination
+    from ..analysis.sp2_clusters import find_sp2_clusters
+
+    runs = _runs_or_exit(args.base)
+    out_dir = args.out / "sp2"
+    summary = []
+    for run in _bar(runs, "clusters sp2"):
+        dumps = _select_dumps(run, args.frame, args.stride)
+        rows = []
+        inner = tqdm(dumps, desc=run.name, unit="frame", leave=False) if len(dumps) > 1 else dumps
+        for d in inner:
+            try:
+                frame = parse_lammps_dump(d.path)
+            except Exception as e:  # noqa: BLE001
+                _log(f"  [error] {run.name} paso {d.timestep}: {e}")
+                continue
+            if not frame.coordination.any():
+                frame = add_coordination(frame, cutoff=args.cutoff)
+            m = find_sp2_clusters(
+                frame,
+                bond_cutoff=args.bond_cutoff,
+                coord_cutoff=args.cutoff,
+                min_cluster_size=args.min_size,
+            )
+            rows.append({
+                "timestep": d.timestep,
+                "n_sp2": m["n_sp2"],
+                "sp2_fraction": f"{m['sp2_fraction']:.4f}",
+                "n_clusters": m["n_clusters"],
+                "n_clusters_min": m["n_clusters_min"],
+                "largest_size": m["largest_size"],
+                "largest_fraction": f"{m['largest_fraction']:.4f}",
+                "mean_size": f"{m['mean_size']:.4f}",
+                "median_size": f"{m['median_size']:.4f}",
+                "size_p90": f"{m['size_p90']:.4f}",
+                "clustered_fraction": f"{m['clustered_fraction']:.4f}",
+                "cluster_number_density": f"{m['cluster_number_density']:.6e}",
+                "radius_gyration_largest": f"{m['radius_gyration_largest']:.4f}",
+                "largest_percolates": int(m["largest_percolates"]),
+                "gap_estimate_eV": f"{m['gap_estimate_eV']:.4f}",
+            })
+        if not rows:
+            continue
+        _write_csv(out_dir / f"{run.name}.csv", list(rows[0].keys()), rows)
+        last = rows[-1]
+        summary.append({
+            "corrida": run.name, "energia_keV": run.energy_keV, "sp3": run.sample_sp3,
+            "timestep": last["timestep"],
+            "n_clusters": last["n_clusters"],
+            "largest_size": last["largest_size"],
+            "largest_fraction": last["largest_fraction"],
+            "clustered_fraction": last["clustered_fraction"],
+            "cluster_number_density": last["cluster_number_density"],
+            "largest_percolates": last["largest_percolates"],
+            "gap_estimate_eV": last["gap_estimate_eV"],
+        })
+
+    if summary:
+        _write_csv(args.out / "sp2_resumen.csv", list(summary[0].keys()), summary)
+    _log(f"CSVs por corrida → {out_dir}/   |   resumen → {args.out}/sp2_resumen.csv")
+
+
+# ---------------------------------------------------------------------------
 # all — corre todos los análisis sobre el mismo directorio, en una pasada
 # ---------------------------------------------------------------------------
 
@@ -261,6 +336,11 @@ def cmd_all(args) -> None:
     a = copy.copy(args)
     a.frame = args.coord_frame
     cmd_coord(a)
+
+    _log("══ sp2 (clusters) ══")
+    a = copy.copy(args)
+    a.frame = args.coord_frame
+    cmd_sp2(a)
 
     _log("══ frenkel ══")
     cmd_frenkel(args)
