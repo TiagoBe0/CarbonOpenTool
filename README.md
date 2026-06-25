@@ -52,9 +52,62 @@ $$g(r) = \frac{\text{hist}(r)}{N \cdot \rho \cdot 4\pi r^2 \Delta r}$$
 
 ---
 
+## Detección de clusters sp² (daño por radiación)
+
+Siguiendo a **Robertson & O'Reilly (PRB 35, 2946, 1987)**, en el carbono amorfo
+los sitios sp² no se distribuyen al azar sino que se agrupan en *clusters
+grafíticos*. El **tamaño y la densidad de esos clusters** (orden de medio
+alcance) describen el daño por radiación mejor que la fracción sp² global: una
+cascada que rompe enlaces sp³ y reconstruye sp² hace crecer y conectar estos
+clusters (grafitización inducida).
+
+Este análisis identifica los átomos sp² (coordinación 3), los agrupa en
+componentes conexas con un grafo de enlaces C–C bajo PBC y reporta métricas
+pensadas para cuantificar daño:
+
+| Métrica | Qué indica |
+| ------- | ---------- |
+| `largest_size` (M_max) | tamaño del cluster grafítico mayor (átomos) |
+| `largest_fraction` | qué fracción del sp² está en el cluster mayor |
+| `n_clusters`, `cluster_number_density` | número y densidad de clusters |
+| `clustered_fraction` | fracción de sp² en clusters de ≥2 átomos |
+| `radius_gyration_largest` | extensión espacial del cluster mayor (Å) |
+| `largest_percolates` | si el cluster mayor cruza la caja (grafitización extendida) |
+| `gap_estimate_eV` | gap heurístico `E_g ≈ 2|β|/√M` (Robertson) |
+
+### Desde la CLI
+
+```bash
+# Estado final de cada corrida
+ca sp2 muestras_ca/ --out results/
+
+# Evolución a lo largo de la cascada (1 de cada 5 dumps)
+ca sp2 muestras_ca/ --frame all --stride 5
+```
+
+Genera `results/sp2/<corrida>.csv` (una fila por frame) y `results/sp2_resumen.csv`.
+
+### Desde Python
+
+```python
+from ac_analyzer import parse_lammps_dump, find_sp2_clusters
+
+frame = parse_lammps_dump("dump.final_ac.0")
+m = find_sp2_clusters(frame, bond_cutoff=1.85)
+print(m["largest_size"], m["n_clusters"], m["gap_estimate_eV"])
+
+# Evolución temporal de la grafitización
+from ac_analyzer import Trajectory
+traj = Trajectory([parse_lammps_dump(p) for p in dumps])
+ev = traj.get_sp2_cluster_evolution()   # arrays vs. frame
+```
+
+---
+
 ## Features
 
 - **Structural analysis** — Radial Distribution Function (RDF), Angular Distribution Function (ADF), coordination number distributions, bond/angle statistics
+- **sp² cluster detection** — connected graphitic clusters, size distribution, largest-cluster tracking, percolation, gap estimate (radiation-damage metrics, Robertson 1987)
 - **Defect characterization** — Frenkel pair counting, defect clustering, atom displacement tracking, Voronoi tessellation
 - **Order parameters** — Steinhardt parameters, static structure factor
 - **Energy & dynamics** — potential energy evolution, PKA cascade analysis (20 / 40 / 60 keV)
